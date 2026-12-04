@@ -155,18 +155,19 @@ func readFile(k *kit.Kit) server.ToolHandlerFunc {
 		if err != nil {
 			return kit.ResultError("read file: %v", err), nil
 		}
+		fullSize := int64(len(data))
 		max := int64(100000)
 		if m := int64(math.Round(kit.NumArg(req, "max_chars"))); m > 0 {
 			max = m
 		}
 		truncated := false
-		if int64(len(data)) > max {
+		if fullSize > max {
 			data = data[:max]
 			truncated = true
 		}
 		return kit.ResultJSON(map[string]any{
 			"path":      p,
-			"size":      len(data),
+			"size":      fullSize,
 			"truncated": truncated,
 			"content":   string(data),
 		}), nil
