@@ -5,6 +5,8 @@
 # Local config & state (secrets!)
 config.yaml
 *.local.yaml
+# Exported local-AI settings contain proxy tokens / secrets
+ollama-local-ai-settings.json
 
 # Audit / log output
 *.jsonl

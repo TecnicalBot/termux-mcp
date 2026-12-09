@@ -14,6 +14,38 @@ import (
 	"termux-mcp/internal/tools/kit"
 )
 
+// TestResolveAcceptsPathUnderSymlinkedRoot guards the bug where Resolve
+// resolved symlinks in the requested path but not in the configured roots.
+// A root such as /sdcard is itself a symlink (to /storage/self/primary), so
+// files inside it were wrongly rejected as "outside allowed roots".
+func TestResolveAcceptsPathUnderSymlinkedRoot(t *testing.T) {
+	base := t.TempDir()
+	realDir := filepath.Join(base, "real")
+	if err := os.Mkdir(realDir, 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(realDir, link); err != nil {
+		t.Skipf("symlinks unsupported: %v", err)
+	}
+	file := filepath.Join(realDir, "data.txt")
+	if err := os.WriteFile(file, []byte("hello"), 0o600); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+
+	got, err := Resolve(filepath.Join(link, "data.txt"), []string{link})
+	if err != nil {
+		t.Fatalf("Resolve(path under symlinked root) = %v, want success", err)
+	}
+	want, err := filepath.EvalSymlinks(file)
+	if err != nil {
+		t.Fatalf("eval symlinks: %v", err)
+	}
+	if got != want {
+		t.Errorf("Resolve = %q, want %q", got, want)
+	}
+}
+
 // TestReadFileReportsFullSizeWhenTruncated guards the bug where read_file
 // returned the truncated content length in "size" instead of the real file
 // size, making clients believe the file was smaller than it is.

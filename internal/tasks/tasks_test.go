@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -309,6 +310,39 @@ func TestAllocateSkipsIDClaimedAfterNew(t *testing.T) {
 	}
 	if !strings.Contains(log, "output-from-the-new-task") {
 		t.Fatalf("log of %s missing this run's output:\n%s", info.ID, log)
+	}
+}
+
+// TestTaskIDsRejectPathTraversal guards the bug where task IDs were joined
+// into filesystem paths unvalidated, so "../<dir>" could read or delete a
+// task store outside the manager's directory.
+func TestTaskIDsRejectPathTraversal(t *testing.T) {
+	base := t.TempDir()
+	outside := filepath.Join(base, "outside")
+	if err := os.Mkdir(outside, 0o700); err != nil {
+		t.Fatalf("mkdir outside: %v", err)
+	}
+	meta, err := json.Marshal(TaskInfo{ID: "outside", Command: "secret", State: StateFinished})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "meta.json"), meta, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	m := New(filepath.Join(base, "tasks"), 4, 1<<20)
+	id := "../" + filepath.Base(outside)
+	if _, err := m.Status(id); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Status(%q) = %v, want ErrNotFound", id, err)
+	}
+	if _, err := m.Log(id, "all", 0); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Log(%q) = %v, want ErrNotFound", id, err)
+	}
+	if err := m.Delete(id); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Delete(%q) = %v, want ErrNotFound", id, err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "meta.json")); err != nil {
+		t.Errorf("outside task dir was removed through a traversal ID: %v", err)
 	}
 }
 
