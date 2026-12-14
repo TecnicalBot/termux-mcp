@@ -89,9 +89,7 @@ func Resolve(raw string, roots []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if resolved, err := filepath.EvalSymlinks(p); err == nil {
-		p = resolved
-	}
+	p = resolveSymlinks(p)
 	for _, r := range roots {
 		rr := filepath.Clean(r)
 		if !filepath.IsAbs(rr) {
@@ -99,11 +97,46 @@ func Resolve(raw string, roots []string) (string, error) {
 				rr = abs
 			}
 		}
+		// Roots can be symlinks too (e.g. /sdcard -> /storage/self/primary).
+		// Resolve them the same way as p, otherwise a path inside a
+		// symlinked root is compared against the link and wrongly rejected.
+		if resolvedRoot, err := filepath.EvalSymlinks(rr); err == nil {
+			rr = resolvedRoot
+		}
 		if rr == p || strings.HasPrefix(p, rr+string(filepath.Separator)) {
 			return p, nil
 		}
 	}
 	return "", fmt.Errorf("path %q is outside allowed roots %v", raw, roots)
+}
+
+// resolveSymlinks resolves symlinks in p, including when the leaf does not
+// exist yet (a path about to be written). EvalSymlinks fails in that case, so
+// resolve the longest existing prefix and re-append the missing components.
+// Without this, root/link/new.txt would pass the root check while actually
+// writing through link to a directory outside the sandbox.
+func resolveSymlinks(p string) string {
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		return resolved
+	}
+	cur := p
+	var tail []string
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		if _, err := os.Lstat(cur); err == nil {
+			if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+				for i := len(tail) - 1; i >= 0; i-- {
+					resolved = filepath.Join(resolved, tail[i])
+				}
+				return resolved
+			}
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
 }
 
 type dirEntry struct {
@@ -155,18 +188,19 @@ func readFile(k *kit.Kit) server.ToolHandlerFunc {
 		if err != nil {
 			return kit.ResultError("read file: %v", err), nil
 		}
+		fullSize := int64(len(data))
 		max := int64(100000)
 		if m := int64(math.Round(kit.NumArg(req, "max_chars"))); m > 0 {
 			max = m
 		}
 		truncated := false
-		if int64(len(data)) > max {
+		if fullSize > max {
 			data = data[:max]
 			truncated = true
 		}
 		return kit.ResultJSON(map[string]any{
 			"path":      p,
-			"size":      len(data),
+			"size":      fullSize,
 			"truncated": truncated,
 			"content":   string(data),
 		}), nil
@@ -211,7 +245,7 @@ func downloadFile(k *kit.Kit) server.ToolHandlerFunc {
 		if err != nil {
 			return kit.ResultError("%v", err), nil
 		}
-		args := []string{"-o", p}
+		args := []string{"-p", p}
 		if t := kit.StrArg(req, "title"); t != "" {
 			args = append(args, "-t", t)
 		}

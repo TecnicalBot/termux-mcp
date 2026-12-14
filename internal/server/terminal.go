@@ -26,6 +26,10 @@ func TerminalStreamHandler(mgr *tasks.Manager, taskDir string) http.Handler {
 			http.Error(w, `{"error":"missing task_id"}`, http.StatusBadRequest)
 			return
 		}
+		if !tasks.ValidID(taskID) {
+			http.Error(w, `{"error":"invalid task_id"}`, http.StatusBadRequest)
+			return
+		}
 
 		sse, ok := newSSEWriter(w)
 		if !ok {
@@ -49,10 +53,10 @@ func TerminalStreamHandler(mgr *tasks.Manager, taskDir string) http.Handler {
 
 		// Send initial task info.
 		initMsg, _ := json.Marshal(map[string]any{
-			"task_id":  info.ID,
-			"command":  info.Command,
-			"state":    info.State,
-			"pid":      info.PID,
+			"task_id": info.ID,
+			"command": info.Command,
+			"state":   info.State,
+			"pid":     info.PID,
 		})
 		_ = sse.send("init", string(initMsg))
 

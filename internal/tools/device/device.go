@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -141,7 +142,7 @@ func deviceInfo(k *kit.Kit) server.ToolHandlerFunc {
 		if err := json.Unmarshal(raw, &m); err != nil {
 			return kit.ResultError("%v", err), nil
 		}
-		if res, err := k.Run(ctx, "getprop", []string{"ro.build.version.release"}, 5); err == nil && res.ExitCode == 0 {
+		if res, err := k.Run(ctx, "getprop", []string{"ro.build.version.release"}, 5*time.Second); err == nil && res.ExitCode == 0 {
 			if v := strings.TrimSpace(res.Stdout); v != "" {
 				m["android_release"] = v
 			}

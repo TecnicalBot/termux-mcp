@@ -119,6 +119,25 @@ func parseTaskID(name string) (int64, bool) {
 	return n, err == nil
 }
 
+// validTaskID accepts only the IDs this manager hands out: "t" followed by
+// digits. Every public method joins the ID into a filesystem path, so an
+// unvalidated ID such as "../other" would read or delete another task store.
+func validTaskID(id string) bool {
+	if len(id) < 2 || id[0] != 't' {
+		return false
+	}
+	for i := 1; i < len(id); i++ {
+		if id[i] < '0' || id[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidID reports whether id has the shape of a task ID. Exposed so HTTP
+// handlers can reject bad IDs before using them in filesystem paths.
+func ValidID(id string) bool { return validTaskID(id) }
+
 // Dir returns the base directory where task state is persisted.
 func (m *Manager) Dir() string { return m.dir }
 
@@ -276,6 +295,9 @@ func (m *Manager) reap(t *task, outF, errF *os.File) {
 // Status returns the current info for a task, repairing stale "running"
 // entries left behind by a server restart (dead process => interrupted).
 func (m *Manager) Status(id string) (TaskInfo, error) {
+	if !validTaskID(id) {
+		return TaskInfo{}, ErrNotFound
+	}
 	m.mu.Lock()
 	if t, ok := m.live[id]; ok {
 		info := t.info
@@ -326,6 +348,9 @@ func sortTasks(ts []TaskInfo) {
 // means a sensible default tail (64 KiB). The whole file is returned when it
 // fits within the limit.
 func (m *Manager) Log(id, stream string, tailBytes int64) (string, error) {
+	if !validTaskID(id) {
+		return "", ErrNotFound
+	}
 	if _, err := m.Status(id); err != nil {
 		return "", err
 	}
@@ -422,6 +447,9 @@ func tailFile(path string, n int64) (string, bool, error) {
 // escalated to SIGKILL after a short grace period. It returns the task info
 // after waiting briefly for the process to exit.
 func (m *Manager) Stop(id string) (TaskInfo, error) {
+	if !validTaskID(id) {
+		return TaskInfo{}, ErrNotFound
+	}
 	m.mu.Lock()
 	t, ok := m.live[id]
 	if !ok {
@@ -474,6 +502,9 @@ func signalGroup(pid int, sig syscall.Signal) {
 
 // Delete removes a finished task and its logs. Running tasks are refused.
 func (m *Manager) Delete(id string) error {
+	if !validTaskID(id) {
+		return ErrNotFound
+	}
 	m.mu.Lock()
 	if _, ok := m.live[id]; ok {
 		m.mu.Unlock()
@@ -494,6 +525,9 @@ func (m *Manager) Delete(id string) error {
 // readMeta reads a persisted task, repairing stale "running" entries whose
 // process is no longer alive (e.g. after a server restart).
 func (m *Manager) readMeta(id string) (TaskInfo, error) {
+	if !validTaskID(id) {
+		return TaskInfo{}, ErrNotFound
+	}
 	dir := filepath.Join(m.dir, id)
 	b, err := os.ReadFile(filepath.Join(dir, "meta.json"))
 	if err != nil {

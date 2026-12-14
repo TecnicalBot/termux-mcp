@@ -42,8 +42,8 @@ func All(k *kit.Kit) []registry.Tool {
 
 		{Def: mcp.NewTool("media_player_control",
 			mcp.WithDescription("Control the media player via termux-media-player."),
-			mcp.WithString("action", mcp.Required(), mcp.Description("info, play, pause, stop, previous, next"),
-				mcp.Enum("info", "play", "pause", "stop", "previous", "next")),
+			mcp.WithString("action", mcp.Required(), mcp.Description("info, play, pause, stop"),
+				mcp.Enum("info", "play", "pause", "stop")),
 			mcp.WithString("file", mcp.Description("File to play (required for action=play)"))),
 			Handler: mediaPlayer(k),
 			Meta:    registry.Meta{Module: "media", Tier: registry.TierSensitive}},
@@ -57,9 +57,7 @@ func All(k *kit.Kit) []registry.Tool {
 			Meta:    registry.Meta{Module: "media", Tier: registry.TierSensitive}},
 
 		{Def: mcp.NewTool("speech_to_text",
-			mcp.WithDescription("Transcribe speech from the microphone via termux-speech-to-text."),
-			mcp.WithString("lang", mcp.Description("Language code, e.g. en-US")),
-			mcp.WithNumber("duration", mcp.Description("Max listening time in seconds, 1-60 (default 5)"), mcp.Min(1), mcp.Max(60))),
+			mcp.WithDescription("Transcribe speech from the microphone via termux-speech-to-text.")),
 			Handler: speechToText(k),
 			Meta:    registry.Meta{Module: "media", Tier: registry.TierSensitive}},
 	}
@@ -136,6 +134,11 @@ func mediaPlayer(k *kit.Kit) server.ToolHandlerFunc {
 		if err != nil {
 			return kit.ResultError("%v", err), nil
 		}
+		switch action {
+		case "info", "play", "pause", "stop":
+		default:
+			return kit.ResultError("unsupported action %q (supported: info, play, pause, stop)", action), nil
+		}
 		args := []string{action}
 		if f := kit.StrArg(req, "file"); f != "" {
 			args = append(args, f)
@@ -163,10 +166,10 @@ func textToSpeech(k *kit.Kit) server.ToolHandlerFunc {
 		}
 		args := []string{}
 		if r := kit.NumArg(req, "rate"); r > 0 {
-			args = append(args, "--rate", ftoa(r))
+			args = append(args, "-r", ftoa(r))
 		}
 		if p := kit.NumArg(req, "pitch"); p > 0 {
-			args = append(args, "--pitch", ftoa(p))
+			args = append(args, "-p", ftoa(p))
 		}
 		args = append(args, text)
 		res, err := k.Run(ctx, "termux-tts-speak", args, 0)
@@ -182,14 +185,9 @@ func textToSpeech(k *kit.Kit) server.ToolHandlerFunc {
 
 func speechToText(k *kit.Kit) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		args := []string{}
-		if l := kit.StrArg(req, "lang"); l != "" {
-			args = append(args, "-l", l)
-		}
-		if d := int(math.Round(kit.NumArg(req, "duration"))); d > 0 {
-			args = append(args, "-d", itoa(d))
-		}
-		res, err := k.Run(ctx, "termux-speech-to-text", args, 0)
+		// termux-speech-to-text accepts no options; passing any extra argument
+		// makes it exit with "too many arguments".
+		res, err := k.Run(ctx, "termux-speech-to-text", nil, 0)
 		if err != nil {
 			return kit.ResultError("%v", err), nil
 		}
@@ -229,7 +227,7 @@ func itoa(n int) string {
 }
 
 func ftoa(f float64) string {
-	return strings.TrimRight(strings.TrimRight(strings.TrimSuffix(strings.TrimSpace(
-		// avoid scientific notation for common rates
-		strconv.FormatFloat(f, 'f', -1, 64)), "0"), "."), ".")
+	// 'f' avoids scientific notation; trimming trailing zeroes would also
+	// shorten whole numbers such as 10 -> "1", so leave the digits intact.
+	return strconv.FormatFloat(f, 'f', -1, 64)
 }

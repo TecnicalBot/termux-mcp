@@ -61,6 +61,7 @@ func Run(ctx context.Context, name string, args []string, cfg Config) (*Result, 
 	defer cancel()
 
 	cmd := osexec.CommandContext(ctx, name, args...)
+	configureProcessGroup(cmd)
 	cmd.Env = append(os.Environ(), cfg.Env...)
 	if cfg.Dir != "" {
 		cmd.Dir = cfg.Dir
@@ -78,6 +79,11 @@ func Run(ctx context.Context, name string, args []string, cfg Config) (*Result, 
 		Duration: time.Since(start),
 	}
 
+	if ctx.Err() != nil {
+		// CommandContext kills only the direct child; its descendants share
+		// the process group and would otherwise linger after a timeout.
+		killProcessGroup(cmd)
+	}
 	if ctx.Err() == context.DeadlineExceeded {
 		res.TimedOut = true
 		return res, fmt.Errorf("command %s timed out after %s", name, cfg.Timeout)
@@ -120,7 +126,9 @@ func RunJSON(ctx context.Context, name string, args []string, cfg Config, retry 
 	}
 
 	raw, res, err := attempt()
-	if err != nil && retry {
+	// A timeout already consumed the whole budget; retrying would double the
+	// call duration and blow past the MCP client's deadline.
+	if err != nil && retry && (res == nil || !res.TimedOut) {
 		if raw2, res2, err2 := attempt(); err2 == nil {
 			return raw2, res2, nil
 		}
