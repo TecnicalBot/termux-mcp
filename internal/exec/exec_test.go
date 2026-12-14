@@ -3,6 +3,9 @@ package exec
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -91,5 +94,40 @@ func TestRunJSONEmpty(t *testing.T) {
 		Config{Timeout: 5 * time.Second}, false)
 	if err == nil {
 		t.Fatal("expected empty output error")
+	}
+}
+
+// A timed-out call must not be retried: the second attempt would push the
+// total call duration past the client's deadline.
+func TestRunJSONDoesNotRetryAfterTimeout(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "attempts")
+	script := fmt.Sprintf("echo x >> %q; sleep 5", marker)
+	_, _, err := RunJSON(context.Background(), "sh", []string{"-c", script},
+		Config{Timeout: 100 * time.Millisecond}, true)
+	if err == nil {
+		t.Fatal("expected timeout error")
+	}
+	data, readErr := os.ReadFile(marker)
+	if readErr != nil {
+		t.Fatalf("read marker: %v", readErr)
+	}
+	if got := strings.Count(string(data), "x"); got != 1 {
+		t.Fatalf("attempts = %d, want 1 (timeout must not be retried)", got)
+	}
+}
+
+// Killing the shell on timeout must also kill its children; an orphaned
+// termux-api child otherwise keeps running after the tool call returned.
+func TestRunTimeoutKillsChildProcesses(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "child-alive")
+	script := fmt.Sprintf("(sleep 1; echo alive > %q) & sleep 5", marker)
+	_, err := Run(context.Background(), "sh", []string{"-c", script},
+		Config{Timeout: 100 * time.Millisecond})
+	if err == nil {
+		t.Fatal("expected timeout error")
+	}
+	time.Sleep(1500 * time.Millisecond)
+	if _, statErr := os.Stat(marker); statErr == nil {
+		t.Fatal("child survived timeout and wrote marker")
 	}
 }
